@@ -392,6 +392,9 @@ func (l *pyLang) loadProjectDeps(repoRoot string) {
 // scanPyProjectDeps does a regex-free best-effort scan of pyproject.toml's
 // `[project] dependencies = [...]` array. Doesn't pretend to be a TOML
 // parser — just grabs the obvious literal-string entries.
+//
+// Brackets inside string literals (e.g. `"celery[redis]>=5"`) are skipped so
+// the array's closing `]` is found correctly even when extras are present.
 func scanPyProjectDeps(content string) []string {
 	var out []string
 	idx := strings.Index(content, "[project]")
@@ -405,8 +408,31 @@ func scanPyProjectDeps(content string) []string {
 	}
 	tail = tail[depIdx:]
 	open := strings.Index(tail, "[")
-	close := strings.Index(tail, "]")
-	if open < 0 || close < 0 || close < open {
+	if open < 0 {
+		return nil
+	}
+	// Walk forward looking for the matching `]`, ignoring `[` / `]` that
+	// appear inside `"..."` or `'...'` string literals.
+	close := -1
+	inString := byte(0)
+	for i := open + 1; i < len(tail); i++ {
+		c := tail[i]
+		if inString != 0 {
+			if c == inString && tail[i-1] != '\\' {
+				inString = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inString = c
+			continue
+		}
+		if c == ']' {
+			close = i
+			break
+		}
+	}
+	if close < 0 {
 		return nil
 	}
 	body := tail[open+1 : close]
